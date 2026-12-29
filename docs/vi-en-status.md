@@ -1,6 +1,6 @@
 # Trạng thái bản fork Việt/Anh
 
-Cập nhật: 2026-12-29. Nguồn upstream: `JuneYaooo/rea-video` commit `fc2879f92e7392311aa312bbba2fe5c1a7c30362`. Bản local tại `~/workspace/rea-video-vi`, nhánh `feat/vi-en`. **Chưa fork/push lên GitHub** (fork qua MCP bị 403; chờ fork thủ công rồi đẩy nhánh này lên).
+Cập nhật: 2026-12-29. Nguồn upstream: `JuneYaooo/rea-video` commit `fc2879f92e7392311aa312bbba2fe5c1a7c30362`. Bản fork chính thức: `kmthanh196-blip/rea-video-Vi`, nhánh `main`. Bản local làm việc tại `~/workspace/rea-video-vi`, nhánh `feat/vi-en`.
 
 ## Đã làm
 
