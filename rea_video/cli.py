@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from .util import ASR_LANGS, LOG, OCR_LANGS, load_env_files, read_json, setup_logging, read_image, write_json
-from .i18n import LANGS, T, U, set_lang, set_ui_lang
+from .i18n import LANGS, T, U, normalize_lang, set_lang, set_ui_lang
 from .classify import LABELS
 from .vlm import vlm_note
 
@@ -98,7 +98,7 @@ def cmd_decompose(args) -> int:
     if use_vlm:
         _check_vlm_config()
     stems = not args.no_stems and pref("stems", "on") == "on"
-    lang = args.lang or pref("lang", "zh")
+    lang = normalize_lang(args.lang or pref("lang", "vi"))
     if lang not in LANGS:
         raise SystemExit(U(f"错误：不支持的报告语言 {lang}（可选：{', '.join(LANGS)}）", f"error: unsupported report language {lang} (choose from: {', '.join(LANGS)})"))
     b = decompose(args.video, out, use_vlm=use_vlm, whole_vlm=not args.no_whole, ocr=not args.no_ocr,
@@ -172,7 +172,7 @@ def cmd_moments(args) -> int:
 
     out = Path(args.out_dir)
     b = read_json(out / "breakdown.json")
-    set_lang(b.get("lang", "zh"))
+    set_lang(b.get("lang", "vi"))
     if args.redo and (out / "moments").is_dir():
         shutil.rmtree(out / "moments")
         b.get("moments", {}).pop("items", None)
@@ -261,7 +261,7 @@ def cmd_review(args) -> int:
 
     out = Path(args.out_dir)
     b = read_json(out / "breakdown.json")
-    set_lang(b.get("lang", "zh"))
+    set_lang(b.get("lang", "vi"))
     by = args.by or pref("reviewer") or ""
     eyes = agent_sight(by) if by else None
     if eyes and eyes["sees"] == "none":
@@ -305,7 +305,7 @@ def cmd_apply_review(args) -> int:
     b = read_json(out / "breakdown.json")
     if args.lang:
         b["lang"] = args.lang
-    set_lang(b.get("lang", "zh"))
+    set_lang(b.get("lang", "vi"))
     answers = read_json(Path(args.answers) if args.answers else out / "review_answers.json")
     from .memory import pref
 
@@ -405,7 +405,7 @@ def cmd_videomd(args) -> int:
         print("\n".join(errs) if errs else T("符合 VIDEO.md 规范", "conforms to the VIDEO.md spec"))
         return 1 if errs else 0
     b = read_json(root / "breakdown.json")
-    set_lang(b.get("lang", "zh"))
+    set_lang(b.get("lang", "vi"))
     print(write(b, root))
     return 0
 
@@ -507,6 +507,10 @@ def _capsule_command(args, argv: list[str]) -> int:
 
 def cmd_remake_run(args) -> int:
     """Run the jobs that have no video yet: the ones already made are left out unless --force."""
+    if not args.dry_run:
+        from .util import require_online
+
+        require_online("capsule-cinema remake generation")
     from .integrations import finished as fin
     from .integrations.run_remake import parse_only, picked
 
@@ -795,7 +799,7 @@ def cmd_summary(args) -> int:
     from .i18n import T, join
 
     b = read_json(Path(args.breakdown))
-    set_lang(b.get("lang", "zh"))
+    set_lang(b.get("lang", "vi"))
     s = b["summary"]
     lines = [f"{b['source']['filename']} | {b['source']['duration']}s {b['source']['width']}x{b['source']['height']} {b['source']['fps']}fps",
              f"{T('结论', 'Verdict')}: {s['verdict']}", f"{T('置信度', 'Confidence')}: {s['confidence']}", f"VLM: {s.get('vlm') or vlm_note(b['analysis']['vlm'])}", ""]
@@ -907,7 +911,7 @@ def cmd_correct(args) -> int:
 
     out = Path(args.out_dir)
     b = read_json(out / "breakdown.json")
-    set_lang(b.get("lang", "zh"))
+    set_lang(b.get("lang", "vi"))
     real = None if args.real is None else args.real == "yes"
     try:
         logged = correct(b, label=args.label, real=real, shots=args.shots, start=args.start, end=args.end, note=args.note or "")
@@ -992,7 +996,7 @@ def cmd_plan(args) -> int:
     intent["model"] = m["id"]
     save_intent(out, intent)
     b = read_json(out / "breakdown.json")
-    set_lang(b.get("lang", "zh"))
+    set_lang(b.get("lang", "vi"))
     b = finalize(b, out, engine=m["id"])
     plan = b.get("production_plan") or {}
     if getattr(args, "rewrite_prompts", False) and plan.get("units"):
@@ -1066,7 +1070,7 @@ def cmd_models(args) -> int:
 
 def cmd_prefs(args) -> int:
     from .i18n import ui_lang
-    from .memory import PREF_KEYS, PREF_KEYS_EN, add_note, load_prefs, remove_note, set_pref
+    from .memory import PREF_KEYS, PREF_KEYS_EN, PREF_KEYS_VI, add_note, load_prefs, remove_note, set_pref
 
     if args.key and args.value is None and "=" in args.key:  # also accept `prefs key=value`
         args.key, args.value = args.key.split("=", 1)
@@ -1091,7 +1095,7 @@ def cmd_prefs(args) -> int:
         return 2
     prefs = load_prefs()
     set_ui_lang(prefs.get("lang") if args.key == "lang" else ui_lang())  # `prefs lang en` answers in English right away
-    for k, desc in (PREF_KEYS_EN if ui_lang() == "en" else PREF_KEYS).items():
+    for k, desc in ({"en": PREF_KEYS_EN, "vi": PREF_KEYS_VI}.get(ui_lang(), PREF_KEYS)).items():
         print(f"{k:<9} = {prefs.get(k, U('（未设置）', '(not set)'))}    # {desc}")
     for i, n in enumerate(prefs.get("notes", []), 1):
         print(U(f"说明 {i}: {n}", f"Note {i}: {n}"))
@@ -1143,8 +1147,10 @@ def main(argv: list[str] | None = None) -> int:
     set_ui_lang(_cli_lang(argv))
     ap = argparse.ArgumentParser(prog="rea-video", description="逆向拆解视频：逐镜头判断实拍 / AI 生成 / 代码渲染 / 混合，并生成复刻方案")
     ap.add_argument("-v", "--verbose", action="store_true", help="输出调试日志与完整异常堆栈")
+    ap.add_argument("--offline", action="store_true", default=argparse.SUPPRESS,
+                    help="离线模式：不自动下载模型、不调用外部模型，只用本地缓存（等同 REA_VIDEO_OFFLINE=1 或 prefs offline on）")
     ap.add_argument("--env-file", help="额外的 .env（例如 capsule-cinema/.env，用于 VLM 配置）")
-    ap.add_argument("--lang", dest="root_lang", choices=LANGS, default=argparse.SUPPRESS,
+    ap.add_argument("--lang", dest="root_lang", type=normalize_lang, choices=LANGS, default=argparse.SUPPRESS,
                     help="命令行帮助和提示的语言：zh（默认）/ en；用在 decompose、apply-review 上时也决定报告语言")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -1157,7 +1163,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--no-ocr", action="store_true", help="不做 OCR（字幕/花字时间轴也会跳过，只剩贴纸检测）")
     d.add_argument("--ocr-lang", choices=OCR_LANGS, help="字幕/花字的语言：zh 中英（默认）、en 纯英文、ja 日文、ko 韩文（后三种首次使用自动下载识别模型）；也可用 prefs ocr_lang 设成默认")
     d.add_argument("--no-packaging", action="store_true", help="跳过剪辑包装层（整片字幕时间轴、花字、贴纸/动图、音效卡点）；省掉约每分钟 30–50 秒")
-    d.add_argument("--lang", choices=LANGS, help="报告、结论和 VLM 描述的语言：zh（默认）/ en；按用户提问的语言选，也可用 prefs lang 设成默认")
+    d.add_argument("--lang", type=normalize_lang, choices=LANGS, help="报告、结论和 VLM 描述的语言：zh（默认）/ en；按用户提问的语言选，也可用 prefs lang 设成默认")
     d.add_argument("--workers", type=int, default=6, help="同时看画面的模型调用数")
     d.add_argument("--max-vlm-shots", type=int, default=60, help="最多发给 VLM 的调用数（默认 60；镜头更多时优先看最拿不准的，其余只靠确定性取证）")
     d.add_argument("--engine", help="复刻方案按哪个视频模型规划（rea-video models 列出的 id；默认 prefs 里的 engine，否则 minimax-h3）")
@@ -1349,7 +1355,7 @@ def main(argv: list[str] | None = None) -> int:
     ar.add_argument("out_dir")
     ar.add_argument("answers", nargs="?", help="答案文件（默认 <out_dir>/review_answers.json）")
     ar.add_argument("--by", help="复核者名字（写进报告）")
-    ar.add_argument("--lang", choices=LANGS, help="在这一步换报告语言：结论、证据和报告文字重新生成，VLM 已写好的描述和提示词保持原语言")
+    ar.add_argument("--lang", type=normalize_lang, choices=LANGS, help="在这一步换报告语言：结论、证据和报告文字重新生成，VLM 已写好的描述和提示词保持原语言")
     ar.set_defaults(func=cmd_apply_review)
 
     co = sub.add_parser("correct", help="用户指出判错：改正这条视频的结论，并记入记忆（以后同类镜头会提示复核）")
@@ -1393,8 +1399,9 @@ def main(argv: list[str] | None = None) -> int:
 
     for sp in sub.choices.values():  # also accept `rea-video decompose x.mp4 --env-file ...` and `<cmd> --lang en`
         sp.add_argument("--env-file", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        sp.add_argument("--offline", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         if not any("--lang" in a.option_strings for a in sp._actions):
-            sp.add_argument("--lang", choices=LANGS, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+            sp.add_argument("--lang", type=normalize_lang, choices=LANGS, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     from .cli_en import localize
 
@@ -1404,6 +1411,10 @@ def main(argv: list[str] | None = None) -> int:
         args.lang = args.root_lang  # `rea-video --lang en decompose ...`: the subcommand's own default would drop it
     setup_logging(args.verbose)
     _env(args)
+    from .memory import pref as _pref
+
+    if getattr(args, "offline", False) or _pref("offline") == "on":
+        os.environ["REA_VIDEO_OFFLINE"] = "1"
     from .media import MediaError
 
     try:

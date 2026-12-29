@@ -24,7 +24,7 @@ from .probe import provenance
 from .readings import shot_description, shot_overlay_text  # noqa: F401
 from .motion import element_crops, motion_events, palette, strip_frames
 from .shots import build_track, detect_shots
-from .util import LOG, fmt_time, progress, read_image, read_json, round_floats, write_json
+from .util import LOG, fmt_time, progress, read_image, read_json, round_floats, write_json, safe_join
 from . import aspects
 from .faces import MIN_AREA, shot_faces
 from .visual import LABEL_SHORT, shot_sheet, storyboard
@@ -83,7 +83,7 @@ SHEET_ROW = 8      # more than this go in two rows
 def whole_sheets(shot_records: list[dict], out: Path, limit: int = WHOLE_MAX_SHEETS) -> list[dict]:
     """The shots whose frame sheet goes to an image-only reader in the whole-video pass: every shot, in order,
     evenly sampled when there are more than `limit` (a shot without a sheet on disk is skipped)."""
-    have = [r for r in shot_records if (r.get("assets") or {}).get("sheet") and (out / r["assets"]["sheet"]).is_file()]
+    have = [r for r in shot_records if (r.get("assets") or {}).get("sheet") and safe_join(out, r["assets"]["sheet"]).is_file()]
     if len(have) <= limit:
         return have
     step = len(have) / limit
@@ -157,7 +157,7 @@ def ask_whole(client, video: Path, duration: float, shot_records: list[dict], ou
         note = WHOLE_FRAMES_NOTE.format(
             n=len(picked), total=len(shot_records),
             list="；".join(f"图 {k} = 镜头 {r['index']}（{r['start']:.2f}–{r['end']:.2f} 秒）" for k, r in enumerate(picked, start=1)))
-        raw = client.ask_json(prompt + note + prompt_lang_note(), [(out / r["assets"]["sheet"], "image/jpeg") for r in picked],
+        raw = client.ask_json(prompt + note + prompt_lang_note(), [(safe_join(out, r["assets"]["sheet"]), "image/jpeg") for r in picked],
                               max_tokens=budget)
         if not isinstance(raw, dict):
             return raw
@@ -290,7 +290,7 @@ def _sync_rhythm(timeline: dict, cuts: list[dict], shots) -> dict:
 def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, whole_vlm: bool = True,
               ocr: bool = True, workers: int = 6, engine: str | None = None, max_shots_vlm: int = 60,
               platform_meta: dict | None = None, stems: bool = True, memory: bool = True, packaging: bool = True, asr: bool = True,
-              lang: str = "zh", speakers: bool = True, survey: bool = True, moments: bool = True) -> dict:
+              lang: str = "vi", speakers: bool = True, survey: bool = True, moments: bool = True) -> dict:
     lang = set_lang(lang)
     require_tools()
     t0 = time.time()
@@ -525,8 +525,8 @@ def decompose(video: str | Path, out_dir: str | Path, *, use_vlm: bool = False, 
                 media = []
                 if client.media in ("both", "frames"):
                     mid = unit[len(unit) // 2]
-                    media += [(out / first["assets"]["first_frame"], "image/jpeg"), (out / mid["assets"]["sheet"], "image/jpeg"),
-                              (out / last["assets"]["last_frame"], "image/jpeg")]
+                    media += [(safe_join(out, first["assets"]["first_frame"]), "image/jpeg"), (safe_join(out, mid["assets"]["sheet"]), "image/jpeg"),
+                              (safe_join(out, last["assets"]["last_frame"]), "image/jpeg")]
                 lead = max(unit, key=lambda r: r["duration"])
                 dl, dp = top(lead["deterministic"]["probs"])
                 prompt = SHOT_PROMPT.format(hints=shot_hints(lead["features"], lead["deterministic"]["facts"], dl, dp))
@@ -1053,7 +1053,7 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
 
     dance.mark(breakdown)  # speech / singing share and product context per shot, for the motion-drive guard
     out = Path(out)
-    set_lang(breakdown.get("lang", "zh"))
+    set_lang(breakdown.get("lang", "vi"))
     # remember the engine: apply-review / correct / eval call finalize without one and must not reset it.
     # A model the user named (decompose --engine, prefs engine) goes into the remake intent unless it already names one;
     # with none named, the remake part is planned for the default model
@@ -1333,7 +1333,7 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     import cv2
 
     for r in shot_records:
-        img = read_image(out / r["assets"]["first_frame"])
+        img = read_image(safe_join(out, r["assets"]["first_frame"]))
         if img is not None:
             sb_items.append((img, r["base"]["label"], f"#{r['index']} {LABEL_SHORT.get(r['base']['label'], r['base']['label'])} {r['base']['confidence']:.0%}",
                              r["start"], r["end"]))
@@ -1352,7 +1352,7 @@ def finalize(breakdown: dict, out: Path, engine: str | None = None) -> dict:
     for rec in shot_records:  # breakdowns made before the grade aspect existed: measure it from the saved frames
         asp = rec.setdefault("aspects", {})
         if rec["base"]["label"] in PHOTOGRAPHIC and not (asp.get("grade") or {}).get("measured"):
-            frames = [read_image(out / rec["assets"][k]) for k in ("first_frame", "last_frame") if rec.get("assets", {}).get(k)]
+            frames = [read_image(safe_join(out, rec["assets"][k])) for k in ("first_frame", "last_frame") if rec.get("assets", {}).get(k)]
             m = measure_frames([f for f in frames if f is not None])
             if m:
                 asp["grade"] = {"measured": m}

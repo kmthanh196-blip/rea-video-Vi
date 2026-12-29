@@ -1,14 +1,17 @@
-# rea-video：给 Agent 的说明
+# rea-video bản fork Việt/Anh — hướng dẫn cho agent
 
-- 第一次使用：运行 `bash scripts/install_skill.sh`（安装 CLI 并把 skill 链接到常见 agent 目录；需要 ffmpeg、Python ≥ 3.10），再 `rea-video --help` 确认。
-- 用户要拆解视频、判断制作方式、标真实素材、拆音乐音效、复刻时，**先读 `skills/rea-video/SKILL.md`**，按里面的流程做，并复核低置信镜头。
-- 仓库分工：
-  - `skills/rea-video/`：给 agent 用的 skill（流程 + references），只写怎么用，不放开发文档
-  - `rea_video/`：CLI 和拆解逻辑；模型能力地图在 `rea_video/capabilities/`，capsule-cinema 对接脚本在 `rea_video/integrations/`
-  - `docs/`：给人看的文档；`docs/dev/` 是开发文档（扩充评测集、加拍法维度）
-  - `eval/`：本地评测集（只有 `eval/RESULTS.md` 进仓库）；`tests/`：本地测试；两者都在 .gitignore 里，不进仓库
-- 开发约定：
-  - 开发环境：`pip install -e ".[ocr,dev]"`（dev 带 pytest 和 jsonschema，测试和能力地图校验要用）
-  - 规则改动后跑 `python3 -m pytest -q` 和 `rea-video eval eval/labels.yaml` / `eval/holdout*.yaml`，结果更新到 `eval/RESULTS.md`
-  - 能力地图改完跑 `python3 scripts/validate_capabilities.py --matrix`
-- 不要提交任何密钥；VLM 配置通过 `--env-file` 读取。
+- Người dùng chính: Kiu (agent làm việc bằng tiếng Việt) cho Khong. Mặc định tiếng Việt, dự phòng tiếng Anh, tiếng Trung chỉ tương thích cũ.
+- Phân tích video: đọc `skills/rea-video/SKILL.md` trước, chạy offline trước, rà soát shot độ tin cậy thấp bằng mắt. Chỉ bật VLM ngoài khi người dùng cho phép gửi khung hình/clip ra ngoài.
+- Cài đặt trong venv/pipx cách ly. Không chạy `scripts/install_skill.sh` (liên kết vào thư mục agent toàn cục) nếu người dùng chưa đồng ý. Không cài phần mềm bằng ống dẫn script từ mạng vào shell. Không quảng bá nhà tài trợ/link referral.
+- Phân công thư mục:
+  - `skills/rea-video/`: skill cho agent (quy trình + references)
+  - `rea_video/`: CLI và logic phân tích; `rea_video/locales/vi.py` là catalog tiếng Việt, `rea_video/cli_vi.py` là trợ giúp CLI tiếng Việt
+  - `docs/`: tài liệu cho người; `docs/workflow-vi.md`, `docs/vi-en-status.md`, `docs/vi-ocr-asr.md`, `docs/security-audit-vi.md` là tài liệu chính của bản fork
+  - `tests/`: test của bản fork, được commit (khác upstream)
+- Phát triển:
+  - Môi trường: `python3 -m venv .venv && .venv/bin/pip install -e ".[ocr,dev]"`
+  - Sau thay đổi: `.venv/bin/python -m pytest -q` và `python3 scripts/i18n_coverage.py`; ghi số coverage thật vào `docs/vi-en-status.md`, không tuyên bố quá mức.
+  - Chuỗi hiển thị mới: thêm bản dịch vào catalog tiếng Việt (khoá là chuỗi tiếng Anh) hoặc `vi=` tại điểm gọi; fallback vi → en → zh.
+  - OCR/ASR tiếng Việt: không tự thay model ngôn ngữ khác; xem `docs/vi-ocr-asr.md`.
+- Bảo mật: không commit khoá; `.env` chỉ nạp biến thuộc rea-video; endpoint ngoài bắt buộc HTTPS; xem `docs/security-audit-vi.md` trước khi thêm kết nối mạng/model mới.
+- Giấy phép Apache-2.0, giữ `LICENSE`/`NOTICE`/ghi công upstream JuneYaooo.

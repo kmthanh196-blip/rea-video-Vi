@@ -225,12 +225,90 @@ def _decode(rec, samples: np.ndarray, streaming: bool, edge_pad_s: float = 0.0) 
             emotion_tag(getattr(st.result, "emotion", "")), event_tag(getattr(st.result, "event", "")))
 
 
+VI_MODEL_FILES = ("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+# Vietnamese: dangvansam/viet-asr, a Zipformer2 transducer (86M, int8, cased BPE
+# with punctuation) declared Apache-2.0 for SDK and model. The better-known
+# hynt Zipformer-30M is CC BY-NC-ND-4.0, so it is not pinned here. Files are
+# pinned to a Hugging Face commit and verified by SHA-256 before use; see
+# docs/vi-ocr-asr.md for the evaluation and its limits.
+VI_PINNED_DIR = "viet-asr-zipformer-int8"
+VI_PINNED_FILES = (
+    ("encoder.int8.onnx", "571b7801b887b1ec65630ef3adcf6c3fed610ccdaf4b8c4f8af9d2bbe558331d", "~73 MB"),
+    ("decoder.int8.onnx", "7158b5a057fc56a03df5a95ebc5307d5a58bd67c3180b80c4068056104a9d41c", "~4.5 MB"),
+    ("joiner.int8.onnx", "857ed7495ac0d7b109fe881a45ed56e0b54de279adc35c9364bfc721358f599a", "~4.2 MB"),
+    ("tokens.txt", "bcf511255ff5a63c6572885accac84265203fba0be304b7243cb912c3975d1e4", "~0.1 MB"),
+)
+VI_PINNED_BASE = ("https://huggingface.co/dangvansam/viet-asr/resolve/"
+                  "fe418359e096585707032c023cb4c0b0ff67f43e/int8")
+
+
+def vi_model_dir() -> Path | None:
+    """User-supplied Vietnamese ASR model folder ($REA_ASR_VI_MODEL_DIR), or None.
+
+    SenseVoice does not speak Vietnamese and would hallucinate another language,
+    so `vi` never falls back to it: it uses this folder when configured, else
+    the pinned Vietnamese model below.
+    """
+    raw = os.getenv("REA_ASR_VI_MODEL_DIR", "").strip()
+    if not raw:
+        return None
+    d = Path(raw).expanduser()
+    return d if all((d / f).is_file() for f in VI_MODEL_FILES) else None
+
+
+def ensure_vi_models() -> tuple[Path, Path]:
+    """-> (folder with the Vietnamese transducer files, vad model).
+
+    A configured $REA_ASR_VI_MODEL_DIR wins; otherwise the pinned int8 files
+    are downloaded once into $REA_VIDEO_MODELS and checked by SHA-256.
+    Offline mode refuses the download and keeps a verified cache usable.
+    """
+    vad = _ensure_vad()
+    user = vi_model_dir()
+    if user is not None:
+        return user, vad
+    d = models_dir() / VI_PINNED_DIR
+    for name, sha, size in VI_PINNED_FILES:
+        p = d / name
+        if p.is_file() and sha256_file(p) == sha:
+            continue
+        d.mkdir(parents=True, exist_ok=True)
+        LOG.info("downloading Vietnamese speech model %s (%s) -> %s", name, size, p)
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part")
+        try:
+            fetch(f"{VI_PINNED_BASE}/{name}", tmp, timeout=300)
+            if sha256_file(tmp) != sha:
+                raise OSError(f"checksum mismatch for {name}")
+            tmp.replace(p)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return d, vad
+
+
+def vi_not_configured() -> dict:
+    return {"ok": False, "reason": "vi_model_not_configured",
+            "message_vi": "ASR tiếng Việt chưa được cấu hình: đặt REA_ASR_VI_MODEL_DIR trỏ tới thư mục model "
+                          "sherpa-onnx tiếng Việt (encoder.onnx, decoder.onnx, joiner.onnx, tokens.txt). "
+                          "Xem docs/vi-ocr-asr.md.",
+            "message_en": "Vietnamese ASR is not configured: set REA_ASR_VI_MODEL_DIR to a sherpa-onnx "
+                          "Vietnamese model folder (encoder.onnx, decoder.onnx, joiner.onnx, tokens.txt). "
+                          "See docs/vi-ocr-asr.md."}
+
+
 def transcribe(audio: str | Path, language: str | None = None, threads: int = 2, turns: list[dict] | None = None) -> dict:
     """{"ok", "engine", "language", "lines": [{"start", "end", "text"}]}; ok=False with a reason when it cannot run.
     language: None follows --asr-lang ($REA_ASR_LANG, default auto); "bn" and "es" are the Bengali and Spanish models,
     anything else is a hint for SenseVoice ("auto" lets it detect each line).
     turns: who speaks when (speakers.diarize). A stretch of speech is then cut where the speaker changes, so two
     people answering each other without a pause become two lines, and every line carries its "speaker"."""
+    lang_hint = (language or "").strip().lower() or None
+    if lang_hint is not None and lang_hint not in ASR_LANGS and lang_hint not in LANGS:
+        return {"ok": False, "reason": f"unsupported speech language {language!r} "
+                                       f"(choose from {', '.join(ASR_LANGS + LANGS)})"}
+    if (lang_hint or asr_lang()) == "vi" and os.getenv("REA_ASR_VI_MODEL_DIR", "").strip() and vi_model_dir() is None:
+        # An explicitly configured folder that is incomplete is a config error;
+        # do not silently download the pinned model instead.
+        return vi_not_configured()
     if not available():
         return {"ok": False, "reason": "not_installed"}
     x = extract_audio(audio, SR)
@@ -240,7 +318,17 @@ def transcribe(audio: str | Path, language: str | None = None, threads: int = 2,
         import sherpa_onnx
 
         lang = language or asr_lang()
-        if lang == "bn":
+        if lang == "vi":
+            d, vad_model = ensure_vi_models()
+            enc = d / ("encoder.onnx" if (d / "encoder.onnx").is_file() else "encoder.int8.onnx")
+            dec = d / ("decoder.onnx" if (d / "decoder.onnx").is_file() else "decoder.int8.onnx")
+            joi = d / ("joiner.onnx" if (d / "joiner.onnx").is_file() else "joiner.int8.onnx")
+            rec = sherpa_onnx.OfflineRecognizer.from_transducer(
+                tokens=str(d / "tokens.txt"), encoder=str(enc), decoder=str(dec),
+                joiner=str(joi), num_threads=threads, sample_rate=SR, feature_dim=80,
+                decoding_method="modified_beam_search", max_active_paths=4)
+            engine = "viet-asr-zipformer-int8 (sherpa-onnx)"
+        elif lang == "bn":
             d, vad_model = ensure_bn_models()
             rec = sherpa_onnx.OnlineRecognizer.from_transducer(
                 tokens=str(d / "tokens.txt"), encoder=str(d / "encoder.onnx"), decoder=str(d / "decoder.onnx"),
@@ -259,7 +347,7 @@ def transcribe(audio: str | Path, language: str | None = None, threads: int = 2,
             engine = "sensevoice-small-int8 (sherpa-onnx)"
         lines, langs = [], []
         for start, samples in _by_speaker(_stretches(x, vad_model), turns):
-            text, heard, emotion, event = _decode(rec, samples, streaming=lang == "bn", edge_pad_s=ES_EDGE_PAD_S if lang == "es" else 0.0)
+            text, heard, emotion, event = _decode(rec, samples, streaming=lang == "bn", edge_pad_s=ES_EDGE_PAD_S if lang in ("es", "vi") else 0.0)
             if len(text.strip("。，、！？.,!? ")) < 1:
                 continue
             got = _sentences(start, start + len(samples) / SR, text)
@@ -280,17 +368,17 @@ def transcribe(audio: str | Path, language: str | None = None, threads: int = 2,
     except Exception as exc:  # offline on first use, a broken wheel: the breakdown goes on without a transcript
         LOG.warning("speech recognition failed: %s", str(exc)[:200])
         return {"ok": False, "reason": f"{type(exc).__name__}: {str(exc)[:120]}"}
-    return {"ok": True, "engine": engine, "language": lang if lang in ("bn", "es") else (max(set(langs), key=langs.count) if langs else ""),
+    return {"ok": True, "engine": engine, "language": lang if lang in ("vi", "bn", "es") else (max(set(langs), key=langs.count) if langs else ""),
             "lines": lines}
 
 
 CJK = re.compile(rf"[{KANA_LETTERS}\u3400-\u9fff\uac00-\ud7af]")
-SCRIPT_OF = {"zh": "han", "yue": "han", "ja": "kana", "ko": "hangul", "en": "latin", "es": "latin", "bn": "bengali"}
+SCRIPT_OF = {"zh": "han", "yue": "han", "ja": "kana", "ko": "hangul", "en": "latin", "es": "latin", "vi": "latin", "bn": "bengali"}
 
 
 def _size(text: str) -> int:
     """How much was said: CJK / kana / hangul characters, plus Latin- or Bengali-script words."""
-    return len(CJK.findall(text)) + len(re.findall(r"[A-Za-z\u00c0-\u024f\u0980-\u09ff]+", CJK.sub(" ", text)))
+    return len(CJK.findall(text)) + len(re.findall(r"[A-Za-z\u00c0-\u024f\u1e00-\u1eff\u0980-\u09ff]+", CJK.sub(" ", text)))
 
 
 def _script(text: str) -> str:

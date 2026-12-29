@@ -103,6 +103,6 @@
 
 ## 复刻
 
-- **人声**：capsule-cinema 的 DoubaoTTSTool / UniversalTTSTool 或 MiniMax 克隆；要卡原时间窗时用时长可控 TTS。
+- **人声**：capsule-cinema 的 UniversalTTSTool 或 MiniMax 克隆；要卡原时间窗时用时长可控 TTS。
 - **BGM**：按 BPM、调性、情绪用 Suno（UniversalMusicGenerationTool）或曲库；在段落变化点对齐镜头。
 - **音效**：按时间点摆放；有音高的音效对齐 BGM 调性（capsule-cinema plush 配方的 sfx.py / cues.py 就是这样做的）。

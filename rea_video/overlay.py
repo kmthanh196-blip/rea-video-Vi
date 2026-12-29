@@ -34,6 +34,22 @@ _REC_MODELS = {
     "ko": ("korean_PP-OCRv5_rec_mobile.onnx",
            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile.onnx",
            "cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b"),
+    # Vietnamese: stock PP-OCR Latin recognizers cannot emit most Vietnamese diacritics
+    # (their dict lacks the U+1EA0-U+1EF9 block), so this is a community fine-tune of
+    # PaddlePaddle/latin_PP-OCRv5_mobile_rec with a 926-entry dict covering full
+    # Vietnamese, declared Apache-2.0. Pinned to a Hugging Face commit + SHA-256;
+    # evaluated in docs/vi-ocr-asr.md. Not an official PaddleOCR/RapidOCR model.
+    "vi": ("ppocrv5_vi_rec.onnx",
+           "https://huggingface.co/dekthedev/PP-OCRv5-mobile-rec-vi-synth-RK3588/resolve/"
+           "6bf8e49a3e20eefc3b1f719b49038d22cba57706/ppocrv5_vi_rec.onnx",
+           "7b024adc9b764447ed81704bf845c84ceb493bdf69b2f0053af2d29c184b84a3"),
+}
+# Recognizers whose character list is not embedded in the ONNX metadata need a dict file.
+_REC_DICTS = {
+    "vi": ("vi_dict.txt",
+           "https://huggingface.co/dekthedev/PP-OCRv5-mobile-rec-vi-synth-RK3588/resolve/"
+           "6bf8e49a3e20eefc3b1f719b49038d22cba57706/vi_dict.txt",
+           "0081e7f08724242c40ca7be750260c158c2431a120db5f7e1bdff8a5afaba76d"),
 }
 # Languages read without the text-direction classifier. The bundled classifier flips many Hangul line crops
 # by 180 degrees, and the recognizer then reads the upside-down line as noise ("단 3분 만에 완성되는 초간단
@@ -58,15 +74,9 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def rec_model(lang: str) -> Path:
-    """Path of the recognition model for `lang`: $REA_OCR_REC_MODEL if set, else downloaded once and cached
-    in $REA_VIDEO_MODELS next to the stem model."""
-    override = os.getenv("REA_OCR_REC_MODEL")
-    if override:
-        return Path(override).expanduser()
+def _ensure_pinned(name: str, url: str, sha: str) -> Path:
     from .stems import models_dir
 
-    name, url, sha = _REC_MODELS[lang]
     p = models_dir() / name
     if p.is_file() and _sha256(p) == sha:
         return p
@@ -74,7 +84,7 @@ def rec_model(lang: str) -> Path:
     LOG.info("downloading OCR model %s -> %s", name, p)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part")
     try:
-        fetch(url, tmp)
+        fetch(url, tmp)  # refuses in offline mode; cache above stays usable
         if _sha256(tmp) != sha:
             raise OSError(f"checksum mismatch for {name}")
         tmp.replace(p)
@@ -83,11 +93,34 @@ def rec_model(lang: str) -> Path:
     return p
 
 
+def rec_model(lang: str) -> Path:
+    """Path of the recognition model for `lang`: $REA_OCR_REC_MODEL if set, else downloaded once and cached
+    in $REA_VIDEO_MODELS next to the stem model."""
+    override = os.getenv("REA_OCR_REC_MODEL")
+    if override:
+        return Path(override).expanduser()
+    return _ensure_pinned(*_REC_MODELS[lang])
+
+
+def rec_dict(lang: str) -> Path | None:
+    """Character dict for `lang`, or None when the recognizer embeds its character list.
+
+    $REA_OCR_REC_KEYS overrides the dict for a user-supplied recognizer. With a
+    user-supplied model and no keys file, the model's embedded list is assumed.
+    """
+    override = os.getenv("REA_OCR_REC_KEYS")
+    if override:
+        return Path(override).expanduser()
+    if os.getenv("REA_OCR_REC_MODEL") or lang not in _REC_DICTS:
+        return None
+    return _ensure_pinned(*_REC_DICTS[lang])
+
+
 class _RapidOCR3:
     """rapidocr 3.x (used on Python >= 3.13, where rapidocr-onnxruntime has no release) behind the
     rapidocr-onnxruntime call shape: ocr(img) -> ([[box, text, score], ...] or None, elapse)."""
 
-    def __init__(self, rec_model_path: str | None = None, use_cls: bool | None = None, intra_op_num_threads: int | None = None):
+    def __init__(self, rec_model_path: str | None = None, rec_keys_path: str | None = None, use_cls: bool | None = None, intra_op_num_threads: int | None = None):
         from rapidocr import RapidOCR  # type: ignore
 
         params = {"Global.log_level": "warning"}
@@ -95,6 +128,8 @@ class _RapidOCR3:
             params["EngineConfig.onnxruntime.intra_op_num_threads"] = intra_op_num_threads
         if rec_model_path:  # its character list is read from the ONNX metadata, as with rapidocr-onnxruntime
             params["Rec.model_path"] = rec_model_path
+        if rec_keys_path:  # recognizers without an embedded character list (Vietnamese)
+            params["Rec.rec_keys_path"] = rec_keys_path
         if use_cls is not None:
             params["Global.use_cls"] = use_cls
         self._ocr = RapidOCR(params=params)
@@ -120,6 +155,9 @@ def get_ocr():
     if lang not in _OCR:
         try:
             kwargs = {"rec_model_path": str(rec_model(lang))} if lang in _REC_MODELS else {}
+            keys = rec_dict(lang) if lang in _REC_MODELS else None
+            if keys is not None:
+                kwargs["rec_keys_path"] = str(keys)
             # as many threads as the separation models get: OCR runs alongside them, and more threads than the
             # performance cores only fight over them (faster alone too, same reads)
             from .stems import MODEL_THREADS

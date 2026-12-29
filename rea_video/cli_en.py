@@ -12,8 +12,9 @@ _NO_VLM_AGENT = "no VLM this run (overrides vlm=on in prefs): write tasks for an
 HELP = {
     "": "Reverse-engineer a video shot by shot: live action / AI-generated / code-rendered / mixed, with a remake plan",
     "verbose": "print debug logs and full tracebacks on error",
+    "offline": "offline mode: never download models automatically and never call an external model; use the local model cache only (same as REA_VIDEO_OFFLINE=1 or prefs offline on)",
     "env_file": "extra .env file (for example capsule-cinema/.env, for VLM settings)",
-    "root_lang": "language of CLI help and messages: zh (default) / en; with decompose or apply-review it also sets the report language",
+    "root_lang": "language of CLI help and messages: vi (default) / en / zh; with decompose or apply-review it also sets the report language",
 
     "decompose": "break down a video",
     "decompose.video": "input video file",
@@ -23,14 +24,14 @@ HELP = {
     "decompose.no_vlm": "no VLM this run (overrides vlm=on in prefs)",
     "decompose.no_whole": "skip the whole-video structure and copy analysis",
     "decompose.no_ocr": "skip OCR (also skips the caption and text timelines, leaving sticker detection only)",
-    "decompose.ocr_lang": "caption language: zh Chinese and English (default), en English only, ja Japanese, ko Korean (the last three download a model on first use); set a default with prefs ocr_lang",
+    "decompose.ocr_lang": "caption language: vi Vietnamese, zh Chinese and English, en English only, ja Japanese, ko Korean (all but zh download a model on first use; vi about 8 MB); set a default with prefs ocr_lang",
     "decompose.no_packaging": "skip the edit packaging layer (caption timeline, styled text, stickers / GIFs, sound-effect sync); saves about 30-50 s per minute of video",
-    "decompose.lang": "language of the report, verdict and VLM descriptions: zh (default) / en; follow the language of the request, or set a default with prefs lang",
+    "decompose.lang": "language of the report, verdict and VLM descriptions: vi (default) / en / zh; follow the language of the request, or set a default with prefs lang",
     "decompose.max_vlm_shots": "maximum VLM calls (default 60); with more shots, the least certain go first and the rest use measured evidence only",
     "decompose.engine": "video model to plan the remake for (an id from rea-video models); defaults to prefs engine, then minimax-h3",
     "decompose.meta": 'platform metadata JSON, for example {"aigc": true, "music": {"title": "xx", "author": "yy", "is_original": false, "popular": true}}',
     "decompose.no_asr": "skip local speech recognition (runs only with rea-video[asr]: transcribes lines and timing from the vocal stem; downloads about 160 MB on first use)",
-    "decompose.asr_lang": "speech language: auto (default, SenseVoice detects Chinese / English / Japanese / Korean / Cantonese), bn Bengali (downloads about 90 MB on first use), es Spanish (downloads about 107 MB on first use); set a default with prefs asr_lang",
+    "decompose.asr_lang": "speech language: auto (default, SenseVoice detects Chinese / English / Japanese / Korean / Cantonese), vi Vietnamese (downloads about 78 MB on first use), bn Bengali (about 90 MB), es Spanish (about 107 MB); set a default with prefs asr_lang",
     "decompose.no_speakers": "skip speaker separation (runs only with rea-video[asr]: finds who speaks when and writes stems/voice_S1.wav per speaker; downloads about 35 MB on first use)",
     "decompose.no_survey": "with VLM, skip the overview and close-up pass (use only the cut detector's cuts)",
     "decompose.no_stems": "skip voice / music separation (by default writes stems/original.wav, vocals.wav, music.wav)",
@@ -192,18 +193,28 @@ HELP = {
 
 
 def localize(parser: argparse.ArgumentParser, labels: str = "") -> None:
-    """Swap the parser's help text for English when the CLI language is English."""
-    if ui_lang() != "en":
+    """Swap the parser's help text for Vietnamese (default) or English.
+
+    Chinese keeps the upstream source help written inline in cli.py.
+    Missing keys fall back to English, then to the inline Chinese text.
+    """
+    lang = ui_lang()
+    if lang not in ("vi", "en"):
         return
-    parser.description = HELP[""]
+    table = HELP
+    if lang == "vi":
+        from .cli_vi import HELP as HELP_VI
+
+        table = {**HELP, **HELP_VI}
+    parser.description = table[""]
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
             for row in action._choices_actions:
-                row.help = HELP.get(row.dest, row.help)
+                row.help = table.get(row.dest, row.help)
             for name, sub in action.choices.items():
                 for arg in sub._actions:
-                    text = HELP.get(f"{name}.{arg.dest}")
+                    text = table.get(f"{name}.{arg.dest}")
                     if text and arg.help != argparse.SUPPRESS:
                         arg.help = text.replace("{labels}", labels)
-        elif action.dest in HELP and action.help != argparse.SUPPRESS:
-            action.help = HELP[action.dest]
+        elif action.dest in table and action.help != argparse.SUPPRESS:
+            action.help = table[action.dest]

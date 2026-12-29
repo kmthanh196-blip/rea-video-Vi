@@ -11,8 +11,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable
 
 LOG = logging.getLogger("rea_video")
-OCR_LANGS = ("zh", "en", "ja", "ko")  # subtitle/huazi OCR languages; zh is the bundled recognizer, others are in overlay._REC_MODELS
-ASR_LANGS = ("auto", "bn", "es")  # speech recognition: auto is SenseVoice (zh/en/ja/ko/yue, detected per line); bn is speech.BN_MODEL_DIR, es is speech.ES_MODEL_DIR
+OCR_LANGS = ("vi", "zh", "en", "ja", "ko")  # subtitle OCR languages; zh is bundled, others (incl. vi) are pinned downloads in overlay._REC_MODELS
+ASR_LANGS = ("auto", "vi", "bn", "es")  # speech recognition: auto is SenseVoice (zh/en/ja/ko/yue); vi/bn/es have pinned downloads (vi can use $REA_ASR_VI_MODEL_DIR instead)
 # Kana letters (including iteration and prolonged-sound marks), not punctuation or combining marks.
 KANA_LETTERS = r"\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff"
 
@@ -218,14 +218,71 @@ def _proxy_map() -> dict:
     return merged
 
 
-def fetch(url: str, dest: Path, timeout: float = 60.0) -> None:
-    """Download url to dest. The timeout is per read, so a stalled connection raises instead of hanging the run."""
-    import shutil
+MAX_DOWNLOAD_BYTES = 600 * 1024 * 1024  # largest pinned model is ~160 MB; cap disk-fill from a bad redirect
+
+
+class OfflineError(OSError):
+    """A network operation was refused because offline mode is on."""
+
+
+def offline_mode() -> bool:
+    """Offline mode: no automatic model downloads and no external model calls.
+
+    Enabled by `--offline`, `prefs offline on`, or $REA_VIDEO_OFFLINE=1/true/yes/on.
+    Models already in the local cache (with a matching pinned SHA-256 where the
+    caller checks one) and a VLM endpoint on localhost remain usable.
+    """
+    return os.getenv("REA_VIDEO_OFFLINE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def require_online(action: str) -> None:
+    if offline_mode():
+        raise OfflineError(
+            f"offline mode is on: refusing {action}. "
+            "Chế độ offline đang bật: không tải model và không gọi dịch vụ ngoài; "
+            "chỉ dùng model đã có trong bộ nhớ đệm cục bộ.")
+
+
+def fetch(url: str, dest: Path, timeout: float = 60.0, max_bytes: int = MAX_DOWNLOAD_BYTES) -> None:
+    """Download url to dest (https only, size-capped). Callers verify a pinned SHA-256 before use."""
     import urllib.request
 
+    require_online(f"download {url}")
+    if not url.lower().startswith("https://"):
+        raise ValueError(f"refusing non-https download: {url}")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler(_proxy_map()))
+    written = 0
     with opener.open(url, timeout=timeout) as resp, open(dest, "wb") as f:
-        shutil.copyfileobj(resp, f, 1 << 20)
+        if not resp.geturl().lower().startswith("https://"):
+            raise ValueError(f"refusing redirect to non-https: {resp.geturl()}")
+        while chunk := resp.read(1 << 20):
+            written += len(chunk)
+            if written > max_bytes:
+                raise OSError(f"download exceeds {max_bytes} bytes: {url}")
+            f.write(chunk)
+
+
+def safe_join(root: Path, rel: str | Path) -> Path:
+    """Join a package-relative path under root, refusing absolute paths and `..` escapes.
+
+    Asset paths come from breakdown.json/spec.json, which may have been produced by
+    someone else; they must never point outside the package (e.g. at a private photo
+    that a later --vlm run would upload).
+    """
+    root = Path(root).resolve()
+    candidate = (root / rel).resolve() if not Path(rel).is_absolute() else Path(rel).resolve()
+    if candidate != root and root not in candidate.parents:
+        raise ValueError(f"path escapes package directory: {rel!r}")
+    return candidate
+
+
+def clean_env(extra: dict | None = None) -> dict:
+    """Environment for subprocesses that do not need secrets (ffmpeg, Chrome, agent readers)."""
+    env = {k: v for k, v in os.environ.items()
+           if not any(marker in k.upper() for marker in ("API_KEY", "_TOKEN", "SECRET", "PASSWORD"))}
+    if extra:
+        env.update(extra)
+    return env
 
 
 def sha256_file(path: Path) -> str:
@@ -251,8 +308,21 @@ def _env_value(raw: str) -> str:
     return re.sub(r"\s#.*", "", raw).strip()
 
 
+# Only rea-video's own settings may come from a .env file. Anything else (LD_PRELOAD,
+# PYTHONPATH, PATH, proxy vars, other apps' keys) is ignored, so pointing --env-file at
+# another project's .env cannot smuggle loader/binary settings into subprocesses.
+_ENV_ALLOWED_PREFIXES = ("REA_", "GEMINI_", "CAPSULE_CINEMA_")
+_ENV_ALLOWED_KEYS = {"GOOGLE_API_KEY"}
+
+
+def _env_key_allowed(key: str) -> bool:
+    return key in _ENV_ALLOWED_KEYS or key.startswith(_ENV_ALLOWED_PREFIXES)
+
+
 def load_env_files(paths: Iterable[str | Path]) -> list[str]:
-    """Minimal .env loader (KEY=VALUE lines, `# comment` after a value allowed). Existing env vars win. Returns loaded files."""
+    """Minimal .env loader (KEY=VALUE lines, `# comment` after a value allowed). Existing env vars win.
+
+    Only allowlisted keys are loaded (see _ENV_ALLOWED_PREFIXES). Returns loaded files."""
     loaded: list[str] = []
     for raw in paths:
         if not raw:
@@ -268,7 +338,7 @@ def load_env_files(paths: Iterable[str | Path]) -> list[str]:
                 line = line[len("export "):]
             key, _, value = line.partition("=")
             key = key.strip()
-            if key and key not in os.environ:
+            if key and key not in os.environ and _env_key_allowed(key):
                 os.environ[key] = _env_value(value)
         loaded.append(str(p))
     return loaded

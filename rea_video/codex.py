@@ -127,8 +127,8 @@ class CodexClient:
             ask = (LISTEN.format(names="、".join(names), asr=asr) + prompt
                    + '\n\n只输出一个 JSON 对象，不要任何别的文字。另加一个字段 "heard_sound"：真的听到了声音写 true，'
                      "只靠语音识别、字幕或画面推断的写 false。")
-            command = [self.bin, "exec", "--skip-git-repo-check", "--ephemeral", "--json", "-s", "workspace-write",
-                       "-c", f"model_reasoning_effort={self.effort}", "-c", 'web_search="live"', "-C", tmp,
+            command = [self.bin, "exec", "--skip-git-repo-check", "--ephemeral", "--json", "-s", "read-only",
+                       "-c", f"model_reasoning_effort={self.effort}", "-C", tmp,
                        "-o", str(Path(tmp) / "answer.txt"), *(["-m", self.model] if self.model else []), "-"]
             try:
                 run = subprocess.run(command, input=ask, cwd=tmp, capture_output=True, text=True, encoding="utf-8",

@@ -22,14 +22,19 @@ from pathlib import Path
 
 from . import __version__
 from .media import duration_s
-from .util import LOG
+from .util import LOG, require_online
 
 API = "https://generativelanguage.googleapis.com"
 
 
 def api_base() -> str:
     """Google's address, or REA_GEMINI_BASE_URL: a gateway that serves Gemini's own API (…/v1beta/models/…)."""
-    return re.sub(r"/v1(beta)?$", "", os.getenv("REA_GEMINI_BASE_URL", "").strip().rstrip("/")) or API
+    base = re.sub(r"/v1(beta)?$", "", os.getenv("REA_GEMINI_BASE_URL", "").strip().rstrip("/"))
+    if base and not base.lower().startswith("https://"):
+        host = re.sub(r"^https?://", "", base).split("/")[0].rsplit("@", 1)[-1].split(":")[0].strip("[]")
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError(f"REA_GEMINI_BASE_URL must use https (API key and clips would be sent in clear text): {base}")
+    return base or API
 
 DEFAULT_MODEL = "gemini-3.7-flash"
 INLINE_MAX = 14 * 1024 * 1024  # base64 adds 33%: 14 MB raw -> ~18.7 MB body, under Gemini's 20 MB inline limit
@@ -108,6 +113,9 @@ class GeminiClient:
         return f"Gemini {self.model}"
 
     def _call(self, method: str, url: str, data: bytes | None = None, headers: dict | None = None, timeout: float = 120.0):
+        host = re.sub(r"^https?://", "", url).split("/")[0].rsplit("@", 1)[-1].split(":")[0].strip("[]")
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            require_online(f"external Gemini call to {host}")
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"x-goog-api-key": self.key, **({"Authorization": f"Bearer {self.key}"} if self.base != API else {}),
                                               "User-Agent": f"rea-video/{__version__}", **(headers or {})})

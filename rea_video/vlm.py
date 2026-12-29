@@ -42,7 +42,7 @@ from pathlib import Path
 from . import __version__
 from .camera_track import facts as camera_facts
 from .classify import LABELS
-from .util import LOG
+from .util import LOG, require_online
 
 
 @dataclass
@@ -64,6 +64,9 @@ class VLMConfig:
         models = [m.strip() for m in os.getenv("REA_VLM_MODEL", "").split(",") if m.strip()]
         if not (base and key and models):
             return None
+        host = re.sub(r"^https?://", "", base).split("/")[0].rsplit("@", 1)[-1].split(":")[0].strip("[]")
+        if not base.lower().startswith("https://") and host not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError(f"REA_VLM_BASE_URL must use https (API key and clips would be sent in clear text): {base}")
         return cls(base_url=base, api_key=key, models=models, timeout=_timeout_from_env(), media=_media_from_env(),
                    video_part=_video_part_from_env(), reasoning_effort=_effort_from_env(),
                    max_tokens_ceiling=max_tokens_ceiling())
@@ -244,6 +247,11 @@ class VLMClient:
     def describe(self) -> str:
         return self.cfg.describe()
 
+    def _require_online(self) -> None:
+        host = re.sub(r"^https?://", "", self.cfg.base_url).split("/")[0].rsplit("@", 1)[-1].split(":")[0].strip("[]")
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            require_online(f"external VLM call to {host}")
+
     def look(self) -> None:
         """Find out what the model receives of a clip and settle how clips are sent (sight.py). Changes nothing when the
         clips are switched off or the question cannot be put."""
@@ -275,6 +283,7 @@ class VLMClient:
 
     def _post_native(self, model: str, content: list[dict], max_tokens: int) -> tuple[str, str]:
         """The same request in Gemini's own form (…/v1beta/models/<model>:generateContent)."""
+        self._require_online()
         parts = []
         for c in content:
             if c["type"] == "text":
@@ -304,6 +313,7 @@ class VLMClient:
 
     def _post(self, model: str, content: list[dict], max_tokens: int) -> tuple[str, str]:
         """The answer text and its finish_reason ("length" = cut off at max_tokens)."""
+        self._require_online()
         body = json.dumps({"model": model, "messages": [{"role": "user", "content": content}],
                            "max_tokens": max_tokens, "temperature": 0.2,
                            **({"reasoning_effort": self.cfg.reasoning_effort} if self.cfg.reasoning_effort else {})}).encode()
@@ -767,6 +777,10 @@ def prompt_lang_note() -> str:
     """Appended to SHOT_PROMPT / WHOLE_PROMPT: free-text answers follow the report language (enum values stay as given)."""
     from .i18n import lang
 
+    if lang() == "vi":
+        return ("\n\nWrite every free-text value (evidence, description, style, summary, copy, aspects answers) in Vietnamese. "
+                "Keep enum values exactly as listed. Generation prompts (`image_prompt`, `video_prompt`, `video_prompt_en`) stay in English, "
+                "because video models follow English prompts best; explain them in Vietnamese in the description/evidence fields.")
     if lang() == "en":
         return ("\n\nWrite every free-text value (evidence, description, style, summary, copy, prompts, aspects answers) in English. "
                 "Keep enum values exactly as listed. `image_prompt` and `video_prompt` in English; `video_prompt_en` may repeat it.")
@@ -780,6 +794,8 @@ def _video_reader(cache_dir: Path | None):
     name = os.getenv("REA_VLM_VIDEO_READER", "").strip().lower()
     if not name:
         return None
+    if name in ("agy", "claude"):
+        require_online(f"agent video reader {name!r}")
     if name == "agy":
         from .agy import AgyClient
 
@@ -820,6 +836,8 @@ def make_client(cache_dir: Path | None = None):
     from . import gemini
 
     reader = os.getenv("REA_VLM_READER", "").strip().lower()
+    if reader:
+        require_online(f"agent reader {reader!r}")
     if reader == "agy":
         from .agy import AgyClient
 

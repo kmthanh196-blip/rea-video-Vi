@@ -31,6 +31,7 @@ PREF_KEYS = {
     "asr_lang": "本地语音识别的语言：auto（SenseVoice 自动识别中/英/日/韩/粤，默认）/ bn（孟加拉语，首次使用自动下载约 90 MB 识别模型）/ es（西班牙语，首次使用自动下载约 107 MB 识别模型）",
     "capsule_root": "capsule-cinema 仓库位置（remake-plan / remake-run / capsule-draft 的 --capsule-root；也可设 $CAPSULE_CINEMA_ROOT）",
     "lang": "报告和结论的语言：zh（默认）/ en；agent 应按用户提问的语言选，用户明确指定时以指定为准",
+    "offline": "离线模式：on 时不自动下载模型、不调用外部模型，只用本地缓存 / off",
 }
 PREF_KEYS_EN = {
     "engine": "default video engine for remake plans (--engine of decompose / remake-plan)",
@@ -41,7 +42,20 @@ PREF_KEYS_EN = {
     "ocr_lang": "caption OCR language: zh (Chinese and English, default) / en (English only, downloads about 8 MB on first use) / ja (Japanese, downloads about 10 MB on first use) / ko (Korean, downloads about 14 MB on first use)",
     "asr_lang": "local speech recognition language: auto (SenseVoice detects Chinese / English / Japanese / Korean / Cantonese, default) / bn (Bengali, downloads about 90 MB on first use) / es (Spanish, downloads about 107 MB on first use)",
     "capsule_root": "capsule-cinema repo location (--capsule-root of remake-plan / remake-run / capsule-draft; or set $CAPSULE_CINEMA_ROOT)",
-    "lang": "language of reports, verdicts, CLI help and messages: zh (default) / en; agents follow the language of the request, and an explicit choice wins",
+    "lang": "language of reports, verdicts, CLI help and messages: vi (default) / en / zh (legacy); agents follow the language of the request, and an explicit choice wins",
+    "offline": "offline mode: on blocks automatic model downloads and external model calls, local cache only / off",
+}
+PREF_KEYS_VI = {
+    "engine": "model video mặc định cho kế hoạch làm lại (--engine của decompose / remake-plan)",
+    "vlm": "decompose có mặc định dùng VLM hay không: on / off (off = chạy offline, không gửi dữ liệu ra ngoài)",
+    "env_file": "file cấu hình VLM mặc định (tương đương truyền --env-file mỗi lần)",
+    "stems": "decompose có mặc định tách giọng nói / nhạc hay không: on / off",
+    "reviewer": "tên người rà soát mặc định cho apply-review",
+    "ocr_lang": "ngôn ngữ OCR phụ đề: vi (tiếng Việt, tải model khoảng 8 MB khi dùng lần đầu) / zh (Trung và Anh) / en (chỉ Anh) / ja (Nhật) / ko (Hàn)",
+    "asr_lang": "ngôn ngữ nhận dạng giọng nói cục bộ: auto (SenseVoice nhận Trung / Anh / Nhật / Hàn / Quảng Đông) / vi (tiếng Việt, tải model khoảng 78 MB khi dùng lần đầu) / bn / es",
+    "capsule_root": "vị trí repo capsule-cinema (--capsule-root của remake-plan / remake-run / capsule-draft; hoặc đặt $CAPSULE_CINEMA_ROOT)",
+    "lang": "ngôn ngữ báo cáo, kết luận, trợ giúp CLI và thông báo: vi (mặc định) / en / zh (tương thích cũ); agent theo ngôn ngữ yêu cầu, lựa chọn rõ ràng được ưu tiên",
+    "offline": "chế độ offline: on thì không tự tải model, không gọi model/dịch vụ ngoài, chỉ dùng bộ nhớ đệm cục bộ / off",
 }
 ON_OFF = ("on", "off")
 HINT_MIN = 2  # a correction pattern becomes a hint once it has been seen this many times, in this many different videos
@@ -69,15 +83,18 @@ def _save_prefs(prefs: dict) -> None:
 def set_pref(key: str, value: str | None) -> dict:
     if key not in PREF_KEYS:
         raise ValueError(U(f"未知偏好 {key}（可选：{', '.join(PREF_KEYS)}；自由文字偏好用 prefs --note）", f"unknown preference {key} (choose from: {', '.join(PREF_KEYS)}; use prefs --note for free text)"))
-    if value is not None and key in ("vlm", "stems") and value not in ON_OFF:
+    if value is not None and key in ("vlm", "stems", "offline") and value not in ON_OFF:
         raise ValueError(U(f"{key} 只能是 on / off", f"{key} must be on or off"))
     if value is not None and key == "ocr_lang" and value not in OCR_LANGS:
         raise ValueError(U(f"ocr_lang 只能是 {' / '.join(OCR_LANGS)}", f"ocr_lang must be one of: {' / '.join(OCR_LANGS)}"))
     if value is not None and key == "asr_lang" and value not in ASR_LANGS:
         raise ValueError(U(f"asr_lang 只能是 {' / '.join(ASR_LANGS)}", f"asr_lang must be one of: {' / '.join(ASR_LANGS)}"))
+    if value is not None and key in ("ocr_lang", "asr_lang"):
+        value = value.strip().lower().split("-")[0].split("_")[0] if key == "ocr_lang" else value.strip().lower()
     if value is not None and key == "lang":
-        from .i18n import LANGS
+        from .i18n import LANGS, normalize_lang
 
+        value = normalize_lang(value)
         if value not in LANGS:
             raise ValueError(U(f"lang 只能是 {' / '.join(LANGS)}", f"lang must be one of: {' / '.join(LANGS)}"))
     if value is not None and key in ("env_file", "capsule_root"):

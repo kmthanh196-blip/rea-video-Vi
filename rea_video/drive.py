@@ -26,7 +26,7 @@ from .readings import shot_overlay_text
 from . import dance
 from .i18n import T, semi, shot_ids
 from .media import iter_frames, scaled_size, video_info
-from .util import LOG, read_json, write_image, write_json
+from .util import LOG, offline_mode, read_json, write_image, write_json
 
 CURVE_FPS = 12.0
 CURVE_W = 160
@@ -228,7 +228,7 @@ def _onnx_depth_predictor():
         return None
     for fname in ("onnx/model_quantized.onnx", "onnx/model_fp16.onnx", "onnx/model.onnx"):
         try:
-            model_path = hf_hub_download("onnx-community/depth-anything-v2-small", fname)
+            model_path = hf_hub_download("onnx-community/depth-anything-v2-small", fname, local_files_only=offline_mode())
             sess = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
             in_name = sess.get_inputs()[0].name
 
@@ -253,7 +253,8 @@ def _depth_model():
         from PIL import Image
         from transformers import pipeline
 
-        pipe = pipeline("depth-estimation", model="depth-anything/Depth-Anything-V2-Small-hf")
+        pipe = pipeline("depth-estimation", model="depth-anything/Depth-Anything-V2-Small-hf",
+                        model_kwargs={"local_files_only": offline_mode()})
         return lambda f: np.asarray(pipe(Image.fromarray(cv2.cvtColor(f, cv2.COLOR_BGR2RGB)))["predicted_depth"].squeeze(), np.float32)
     except Exception:
         pass

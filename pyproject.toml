@@ -1,21 +1,21 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=64,<82"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "rea-video"
 version = "0.1.0"
-description = "Reverse engineer any video: shot-level production-method forensics (live action / AI video / code render / mixed) and remake planning."
+description = "Phân tích ngược video theo từng shot (quay thật / AI / code / hỗn hợp) và lập kế hoạch làm lại. Vietnamese-first fork of rea-video; English fallback, Chinese legacy."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 dependencies = [
   "numpy>=1.24,<3",
   "opencv-python-headless>=4.8,<5",
-  "Pillow>=9.0",
-  "PyYAML>=6.0",
-  "videomd>=1.2",        # VIDEO.md 拆片包的校验和读取（https://github.com/videomd/videomd）
-  "onnxruntime>=1.16",   # 人声/配乐/音效分离（UVR MDX-Net 约 67 MB + BandIt v2 约 149 MB，首次运行自动下载）
+  "Pillow>=9.0,<13",
+  "PyYAML>=6.0,<7",
+  "videomd>=1.2,<2",        # VIDEO.md 拆片包的校验和读取（https://github.com/videomd/videomd）
+  "onnxruntime>=1.16,<2",   # 人声/配乐/音效分离（UVR MDX-Net 约 67 MB + BandIt v2 约 149 MB，首次运行自动下载）
 ]
 
 [project.optional-dependencies]
@@ -28,8 +28,16 @@ ocr = [
 ]
 # 本地语音识别（SenseVoice，中英日韩粤）：没有字幕、没开 VLM 时也能拿到带时间的台词；首次使用下载约 160 MB 模型
 # 同一个包也用来分说话人（pyannote 分段 + 3D-Speaker 音色向量，另下约 35 MB）
-asr = ["sherpa-onnx>=1.12"]
-dev = ["pytest>=7", "jsonschema>=4"]
+asr = ["sherpa-onnx>=1.12,<2"]
+# Vietnamese OCR/ASR: same optional runtimes. Both Vietnamese models are pinned,
+# checksummed downloads (overlay._REC_MODELS, speech.VI_PINNED_FILES); user-supplied
+# overrides remain available. See docs/vi-ocr-asr.md. Nothing heavy is installed by default.
+ocr-vi = [
+  "rapidocr-onnxruntime>=1.3,<2; python_version < '3.13'",
+  "rapidocr>=3.4,<4; python_version >= '3.13'",
+]
+asr-vi = ["sherpa-onnx>=1.12,<2"]
+dev = ["pytest>=7,<10", "jsonschema>=4,<5"]
 
 [project.scripts]
 rea-video = "rea_video.cli:main"

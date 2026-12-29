@@ -328,7 +328,7 @@ def _card(b: dict, *, scenes: int = 0, transcript: str | None = None) -> dict:
     return {
         FORMAT: VERSION, "name": slug(Path(src["filename"]).stem), "description": _description(b),
         "source": source, "shots": len(b["shots"]), **({"scenes": scenes} if scenes else {}),
-        **({"tracks": {"transcript": transcript}} if transcript else {}), "lang": b.get("lang", "zh"),
+        **({"tracks": {"transcript": transcript}} if transcript else {}), "lang": b.get("lang", "vi"),
         "made_mix": {m["label"]: m["ratio"] for m in s["production_mix"]}, "confidence": s["confidence"],
         "readers": readers, "open_questions": len(entities.open_questions(b)),
         "generator": {"name": "rea-video", "version": __version__},
@@ -502,10 +502,12 @@ def write(b: dict, out: Path) -> Path:
     from .report import _unit_of
 
     d = out / DIR
-    if d.is_dir():
+    if d.is_symlink():
+        d.unlink()  # never follow a symlink out of the package when clearing generated files
+    elif d.is_dir():
         shutil.rmtree(d, ignore_errors=True)  # generated: a re-run with a different shot count must not leave stale shot files
         for old in list(d.rglob("*")) if d.is_dir() else []:
-            if old.is_file():
+            if old.is_symlink() or old.is_file():
                 old.unlink(missing_ok=True)
     (d / "shots").mkdir(parents=True, exist_ok=True)
     files: list[tuple[str, str, str, int]] = []
